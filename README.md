@@ -52,7 +52,7 @@ This interpolation provides better gradient flow near saturation regions.
 ## Installation
 
 ```bash
-git clone https://github.com/your-repo/REGLA.git
+git clone https://github.com/REGLA-Refining-Gated-Linear-Attention/REGLA.git
 cd REGLA
 pip install -r requirements.txt
 ```
