@@ -115,23 +115,43 @@ hybrid_model = create_regla_model('160m', hybrid_ratio=0.5)
 
 ```
 REGLA/
-├── Model/
-│   ├── __init__.py       # Package exports
-│   ├── layer.py          # Core components
-│   │   ├── SafeExpFeatureMap     # Normalized exp feature maps
-│   │   ├── RefinedGate           # Refined gating mechanism
-│   │   ├── GatedLinearAttention  # Full REGLA attention
-│   │   ├── REGLABlock            # Transformer block
-│   │   └── HybridBlock           # REGLA/Softmax hybrid block
-│   └── Network.py        # Network architectures
-│       ├── REGLAConfig           # Model configuration
-│       ├── REGLAModel            # Base model
-│       ├── REGLAForCausalLM      # Language model
-│       └── HybridREGLAForCausalLM
-├── test.py               # Comprehensive test suite
+├── Model/                    # Core REGLA implementation
+│   ├── __init__.py           # Package exports
+│   ├── layer.py              # Core components (SafeExpFeatureMap, RefinedGate, etc.)
+│   └── Network.py            # Network architectures (REGLAForCausalLM, etc.)
+│
+├── segmentation/             # Image Segmentation (REGLA vs ViT vs iFormer)
+│   ├── train.py              # Training script
+│   ├── eval.py               # Evaluation script
+│   ├── test.py               # Testing script
+│   ├── models/               # Segmentation models
+│   │   ├── regla.py          # REGLA segmentation (O(N))
+│   │   ├── vit.py            # ViT segmentation (O(N²))
+│   │   └── iformer.py        # iFormer segmentation
+│   ├── data/                 # Dataset and dataloaders
+│   └── utils/                # Losses and metrics
+│
+├── test.py                   # Language model tests
 ├── requirements.txt
 └── README.md
 ```
+
+## Image Segmentation
+
+Compare REGLA with ViT and iFormer for semantic segmentation:
+
+```bash
+# Run tests
+python -m segmentation.test
+
+# Train REGLA segmentation
+python -m segmentation.train --model regla --epochs 30
+
+# Compare all models
+python -m segmentation.eval --compare --models regla vit iformer
+```
+
+See [segmentation/README.md](segmentation/README.md) for details.
 
 ## Model Sizes
 
