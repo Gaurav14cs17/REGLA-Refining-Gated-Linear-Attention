@@ -2,6 +2,8 @@
 
 [![Paper](https://img.shields.io/badge/arXiv-2502.01578-b31b1b.svg)](https://arxiv.org/abs/2502.01578)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.8+-green.svg)](https://python.org/)
 
 Official PyTorch implementation of **"REGLA: Refining Gated Linear Attention"** (Lu et al., 2025).
 
@@ -14,7 +16,7 @@ REGLA addresses key limitations in Gated Linear Attention (GLA) mechanisms throu
 3. **Refined Gating Mechanism** - Enhanced gradient flow when gate activations approach saturation
 
 <p align="center">
-  <img src="https://arxiv.org/html/2502.01578v3/x1.png" alt="REGLA Architecture" width="400"/>
+  <img src="https://arxiv.org/html/2502.01578v3/x1.png" alt="REGLA Architecture" width="600"/>
 </p>
 
 ## Key Contributions
@@ -52,8 +54,8 @@ This interpolation provides better gradient flow near saturation regions.
 ## Installation
 
 ```bash
-git clone https://github.com/REGLA-Refining-Gated-Linear-Attention/REGLA.git
-cd REGLA
+git clone https://github.com/Gaurav14cs17/REGLA-Refining-Gated-Linear-Attention.git
+cd REGLA-Refining-Gated-Linear-Attention
 pip install -r requirements.txt
 ```
 
@@ -61,18 +63,24 @@ pip install -r requirements.txt
 - Python >= 3.8
 - PyTorch >= 2.0.0
 - NumPy >= 1.21.0
+- einops >= 0.6.0
+- tqdm >= 4.64.0
+- Pillow >= 9.0.0
+- matplotlib >= 3.5.0
 
 ## Quick Start
 
-### Basic Usage
+### Basic Usage - Language Modeling
 
 ```python
+import torch
 from Model import create_regla_model, REGLAConfig
 
 # Create a 160M parameter REGLA model
 model = create_regla_model('160m')
 
 # Forward pass
+batch_size, seq_len = 2, 128
 input_ids = torch.randint(0, 50000, (batch_size, seq_len))
 outputs = model(input_ids, labels=input_ids)
 loss = outputs['loss']
@@ -102,6 +110,7 @@ config = REGLAConfig(
 )
 
 model = REGLAForCausalLM(config)
+print(f"Parameters: {model.get_num_params()/1e6:.2f}M")
 ```
 
 ### Hybrid Model (REGLA + Softmax Attention)
@@ -111,29 +120,118 @@ model = REGLAForCausalLM(config)
 hybrid_model = create_regla_model('160m', hybrid_ratio=0.5)
 ```
 
+### Image Segmentation
+
+```python
+from segmentation.models import create_regla_segmentation
+
+# Create REGLA segmentation model
+model = create_regla_segmentation('small', num_classes=21, img_size=224)
+
+# Forward pass
+images = torch.randn(4, 3, 224, 224)
+segmentation_map = model(images)  # (4, 21, 224, 224)
+```
+
 ## Project Structure
 
 ```
-REGLA/
-├── Model/                    # Core REGLA implementation
-│   ├── __init__.py           # Package exports
-│   ├── layer.py              # Core components (SafeExpFeatureMap, RefinedGate, etc.)
-│   └── Network.py            # Network architectures (REGLAForCausalLM, etc.)
+REGLA-Refining-Gated-Linear-Attention/
+├── Model/                          # Core REGLA implementation (Language Models)
+│   ├── __init__.py                 # Package exports
+│   ├── layer.py                    # Core components:
+│   │                               #   - SafeExpFeatureMap
+│   │                               #   - RefinedGate  
+│   │                               #   - GatedLinearAttention
+│   │                               #   - ChunkedGatedLinearAttention
+│   │                               #   - REGLABlock, HybridBlock
+│   └── Network.py                  # Full architectures:
+│                                   #   - REGLAConfig
+│                                   #   - REGLAModel, HybridREGLAModel
+│                                   #   - REGLAForCausalLM
+│                                   #   - HybridREGLAForCausalLM
+│                                   #   - RotaryPositionEmbedding
 │
-├── segmentation/             # Image Segmentation (REGLA vs ViT vs iFormer)
-│   ├── train.py              # Training script
-│   ├── eval.py               # Evaluation script
-│   ├── test.py               # Testing script
-│   ├── models/               # Segmentation models
-│   │   ├── regla.py          # REGLA segmentation (O(N))
-│   │   ├── vit.py            # ViT segmentation (O(N²))
-│   │   └── iformer.py        # iFormer segmentation
-│   ├── data/                 # Dataset and dataloaders
-│   └── utils/                # Losses and metrics
+├── segmentation/                   # Image Segmentation Application
+│   ├── models/                     # Segmentation models
+│   │   ├── regla.py                # REGLA segmentation (O(N) complexity)
+│   │   ├── vit.py                  # ViT segmentation (O(N²) complexity)
+│   │   ├── iformer.py              # iFormer segmentation (O(N²) complexity)
+│   │   └── common.py               # Shared: PatchEmbed, PositionalEncoding2D, Decoder
+│   ├── data/                       # Datasets
+│   │   ├── dataset.py              # TinySegmentationDataset, OxfordPetDataset
+│   │   └── dataloader.py           # DataLoader factory functions
+│   ├── utils/                      # Training utilities
+│   │   ├── losses.py               # DiceLoss, FocalLoss, TverskyLoss, DiceCELoss
+│   │   └── metrics.py              # SegmentationMetrics, compute_iou, compute_dice
+│   ├── train.py                    # Training script
+│   ├── eval.py                     # Evaluation & comparison script
+│   └── test.py                     # Test suite (4 tests)
 │
-├── test.py                   # Language model tests
-├── requirements.txt
+├── test.py                         # Language model tests (12 tests)
+├── requirements.txt                # Dependencies
+├── LICENSE                         # MIT License
 └── README.md
+```
+
+## Running Tests
+
+### Language Model Tests
+
+```bash
+python test.py
+```
+
+Expected output:
+```
+============================================================
+REGLA Implementation Test Suite
+============================================================
+
+Testing SafeExpFeatureMap
+...
+Testing REGLAForCausalLM
+...
+Testing Generation
+...
+
+============================================================
+Test Summary: 12 passed, 0 failed
+============================================================
+```
+
+### Segmentation Module Tests
+
+```bash
+python -m segmentation.test
+```
+
+Expected output:
+```
+==================================================
+SEGMENTATION MODULE TESTS
+==================================================
+
+[1/4] Testing Models...
+  REGLA: 1.38M params, output torch.Size([2, 4, 224, 224])
+  VIT: 1.25M params, output torch.Size([2, 4, 224, 224])
+  IFORMER: 1.86M params, output torch.Size([2, 4, 224, 224])
+  PASSED
+
+[2/4] Testing Data...
+  PASSED
+
+[3/4] Testing Utils...
+  PASSED
+
+[4/4] Testing Training...
+  PASSED
+
+==================================================
+SUMMARY
+==================================================
+  4/4 tests passed
+==================================================
 ```
 
 ## Image Segmentation
@@ -141,25 +239,58 @@ REGLA/
 Compare REGLA with ViT and iFormer for semantic segmentation:
 
 ```bash
-# Run tests
+# Run quick tests
 python -m segmentation.test
 
-# Train REGLA segmentation
+# Run full training test
+python -m segmentation.test --full
+
+# Train REGLA segmentation model
 python -m segmentation.train --model regla --epochs 30
+
+# Train with custom settings
+python -m segmentation.train \
+    --model regla \
+    --epochs 50 \
+    --batch_size 16 \
+    --lr 1e-4 \
+    --img_size 224 \
+    --embed_dim 384 \
+    --depth 6
 
 # Compare all models
 python -m segmentation.eval --compare --models regla vit iformer
+
+# Evaluate saved checkpoint
+python -m segmentation.eval --checkpoint checkpoints/REGLA_best.pth
 ```
 
-See [segmentation/README.md](segmentation/README.md) for details.
+### Segmentation Model Comparison
+
+| Model | Complexity | Parameters | Key Features |
+|-------|------------|------------|--------------|
+| **REGLA** | O(N) | 1.38M (small) | Linear attention, refined gating |
+| ViT | O(N²) | 1.25M (small) | Standard softmax attention |
+| iFormer | O(N²) | 1.86M (small) | Inception + attention hybrid |
 
 ## Model Sizes
+
+### Language Models
 
 | Model | Layers | Hidden | Heads | Parameters |
 |-------|--------|--------|-------|------------|
 | REGLA-160M | 12 | 768 | 12 | ~160M |
 | REGLA-350M | 24 | 1024 | 16 | ~350M |
 | REGLA-1B | 24 | 2048 | 16 | ~1B |
+
+### Segmentation Models
+
+| Variant | Embed Dim | Depth | Heads | Feature Dim |
+|---------|-----------|-------|-------|-------------|
+| tiny | 192 | 4 | 4 | 48 |
+| small | 384 | 6 | 6 | 64 |
+| base | 768 | 12 | 12 | 64 |
+| large | 1024 | 24 | 16 | 64 |
 
 ## Experimental Results
 
@@ -190,6 +321,14 @@ REGLA maintains **constant memory** during inference (unlike softmax attention's
 - **Memory**: O(d × m) vs O(N × d) for softmax attention
 - **Speed**: Linear O(N) vs Quadratic O(N²) complexity
 
+### Complexity Comparison
+
+| Operation | Softmax Attention | REGLA |
+|-----------|-------------------|-------|
+| Training | O(N²d) | O(Ndm) |
+| Inference | O(N²d) | O(Ndm) |
+| Memory (KV Cache) | O(Nd) grows with N | O(dm) constant |
+
 ---
 
 ## Comparison with Other Methods
@@ -214,13 +353,13 @@ REGLA maintains **constant memory** during inference (unlike softmax attention's
 
 #### 2. Comparison of Gating Mechanisms
 
-| Method | Gate Type | Update Rule | Gradient Flow | Fine-grained Control |
-|--------|-----------|-------------|---------------|---------------------|
-| Vanilla LA | None | $S_t = S_{t-1} + v_t \phi(k_t)^\top$ | N/A | ❌ |
-| RFA | Scalar | $S_t = g_t S_{t-1} + (1-g_t) v_t \phi(k_t)^\top$ | Poor at saturation | ❌ |
-| DeltaNet | Delta Rule | $S_t = S_{t-1} - g_t S_{t-1} \phi'(k_t)\phi'(k_t) + g_t v_t \phi'(k_t)^\top$ | Moderate | ❌ |
-| Fast Decay (GLA) | Matrix | $S_t = G_t \odot S_{t-1} + v_t \phi(k_t)^\top$ | Poor at saturation | ✅ |
-| **REGLA** | **Refined Matrix** | $S_t = F_t \odot S_{t-1} + v_t \phi(k_t)^\top$ | **Excellent** | ✅ |
+| Method | Gate Type | Gradient Flow | Fine-grained Control |
+|--------|-----------|---------------|---------------------|
+| Vanilla LA | None | N/A | ❌ |
+| RFA | Scalar | Poor at saturation | ❌ |
+| DeltaNet | Delta Rule | Moderate | ❌ |
+| Fast Decay (GLA) | Matrix | Poor at saturation | ✅ |
+| **REGLA** | **Refined Matrix** | **Excellent** | ✅ |
 
 **Why REGLA's refined gate wins:**
 
@@ -230,7 +369,7 @@ REGLA's refined gate interpolates between lower bound $g^2$ and upper bound $1-(
 
 $$F = (1-r) \odot g^2 + r \odot (1-(1-g)^2)$$
 
-This provides **higher gradients** near saturation regions (see Figure 3 in paper).
+This provides **higher gradients** near saturation regions.
 
 #### 3. Comparison with State Space Models (SSMs)
 
@@ -241,55 +380,6 @@ This provides **higher gradients** near saturation regions (see Figure 3 in pape
 | RetNet | Retention | O(d × d) | O(N) | Good |
 | H3 | SSM + Conv | O(d × n) | O(N) | Moderate |
 | **REGLA** | **GLA + Refinement** | **O(d × m)** | **O(N)** | **Better** |
-
-**Why REGLA competes with SSMs:**
-- Similar linear complexity O(N)
-- Bounded constant memory during inference
-- Better gradient flow through refined gating
-- Can leverage existing transformer infrastructure
-
-#### 4. Head-to-Head Performance Comparison
-
-##### Training from Scratch (WikiText-103, PPL ↓ is better)
-
-| Method | PPL | Gap to Transformer |
-|--------|-----|-------------------|
-| Transformer (Softmax) | 18.5 | - |
-| Linear Attention (ReLU) | 28.5 | +10.0 |
-| Linear Attention (ELU) | 31.3 | +12.8 |
-| HedgeHog | 22.4 | +3.9 |
-| GLA (Fast Decay) | 20.8 | +2.3 |
-| **REGLA** | **19.0** | **+0.5** |
-| **Hybrid REGLA** | **17.8** | **-0.7** ✨ |
-
-**Key insight**: REGLA nearly matches Transformer performance, and Hybrid REGLA actually **surpasses** it!
-
-##### Post-Linearization with Continual Pretraining
-
-| Method | PPL | Improvement over baseline |
-|--------|-----|--------------------------|
-| LA w/ ReLU | 22.3 | - |
-| LA w/ ELU | 23.5 | -1.2 |
-| HedgeHog | 18.4 | +3.9 |
-| GLA (Fast Decay) | 18.2 | +4.1 |
-| **REGLA** | **16.4** | **+5.9** |
-| **Hybrid REGLA** | **14.8** | **+7.5** |
-
-#### 5. Why Each REGLA Component Matters (Ablation)
-
-| Configuration | PPL |
-|--------------|-----|
-| REGLA w/ ReLU features | 21.5 |
-| REGLA w/ ELU+1 features | 23.7 |
-| REGLA w/ exp (no variance scaling) | 20.7 |
-| **REGLA w/ exp + variance scaling** | **19.0** |
-
-| Feature Dimension | PPL |
-|-------------------|-----|
-| 16 | 36.5 |
-| 32 | 24.7 |
-| 64 | 19.0 |
-| 96 | 18.8 |
 
 ### Summary: REGLA Advantages
 
@@ -305,18 +395,74 @@ This provides **higher gradients** near saturation regions (see Figure 3 in pape
 
 ---
 
-## Running Tests
+## API Reference
 
-```bash
-python test.py
+### Model Module
+
+```python
+from Model import (
+    # Layer Components
+    SafeExpFeatureMap,      # Safe exponential feature mapping
+    RefinedGate,            # Refined gating mechanism
+    GatedLinearAttention,   # Core REGLA attention
+    ChunkedGatedLinearAttention,  # Chunked parallel version
+    REGLABlock,             # Full transformer block
+    HybridBlock,            # Hybrid REGLA/softmax block
+    variance_reduction_scale,  # Scaling factor computation
+    
+    # Network Components
+    REGLAConfig,            # Model configuration
+    REGLAModel,             # Base model (embeddings + blocks)
+    REGLAForCausalLM,       # Language model with LM head
+    HybridREGLAModel,       # Hybrid base model
+    HybridREGLAForCausalLM, # Hybrid language model
+    RotaryPositionEmbedding,  # RoPE implementation
+    
+    # Factory Function
+    create_regla_model      # Create model by size ('160m', '350m', '1b')
+)
 ```
 
-Expected output:
+### Segmentation Module
+
+```python
+from segmentation.models import (
+    # Models
+    REGLASegmentation,          # REGLA for segmentation
+    ViTSegmentation,            # ViT baseline
+    iFormerSegmentation,        # iFormer baseline
+    
+    # Factory Functions
+    create_regla_segmentation,  # Create REGLA model
+    create_vit_segmentation,    # Create ViT model
+    create_iformer_segmentation,# Create iFormer model
+    create_model,               # Generic factory
+    
+    # Components
+    PatchEmbed,                 # Patch embedding
+    PositionalEncoding2D,       # 2D positional encoding
+    SegmentationDecoder         # Upsampling decoder
+)
+
+from segmentation.data import (
+    TinySegmentationDataset,    # Synthetic shapes dataset
+    OxfordPetDataset,           # Real pet segmentation
+    get_dataloaders,            # DataLoader factory
+    get_dataset                 # Dataset factory
+)
+
+from segmentation.utils import (
+    # Losses
+    DiceLoss, FocalLoss, TverskyLoss, DiceCELoss,
+    get_loss_function,
+    
+    # Metrics
+    SegmentationMetrics,
+    compute_iou, compute_dice, compute_pixel_accuracy
+)
 ```
-============================================================
-Test Summary: 12 passed, 0 failed
-============================================================
-```
+
+---
 
 ## Citation
 
@@ -335,80 +481,47 @@ Test Summary: 12 passed, 0 failed
 
 1. **Linear Transformers (Katharopoulos et al., 2020)**
    - Paper: [Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention](https://arxiv.org/abs/2006.16236)
-   - Contribution: First to show linear attention as RNN, introduced ELU+1 feature map
-   - Limitation: Unbounded feature maps, performance gap with softmax
 
 2. **Performer / FAVOR+ (Choromanski et al., 2021)**
    - Paper: [Rethinking Attention with Performers](https://arxiv.org/abs/2009.14794)
-   - Contribution: Random feature approximation of softmax kernel
-   - Limitation: Requires random feature resampling, approximation error
 
 3. **Random Feature Attention / RFA (Peng et al., 2021)**
    - Paper: [Random Feature Attention](https://arxiv.org/abs/2103.02143)
-   - Contribution: Fourier features + scalar gating mechanism
-   - Limitation: Scalar gate lacks fine-grained control
 
 4. **DeltaNet (Schlag et al., 2021)**
    - Paper: [Linear Transformers Are Secretly Fast Weight Programmers](https://arxiv.org/abs/2102.11174)
-   - Contribution: Delta rule for memory updates, DPFP features
-   - Limitation: Complex update rule, underperforms gating methods
 
 5. **Fast Decay / GLA (Mao, 2022)**
    - Paper: [Fine-tuning Pre-trained Transformers into Decaying Fast Weights](https://arxiv.org/abs/2210.04243)
-   - Contribution: Matrix-valued gates for fine-grained control
-   - Limitation: Sigmoid saturation causes vanishing gradients
 
 6. **Gated Linear Attention (Yang et al., 2024)**
    - Paper: [Gated Linear Attention Transformers with Hardware-Efficient Training](https://arxiv.org/abs/2312.06635)
    - Code: [flash-linear-attention](https://github.com/sustcsonglin/flash-linear-attention)
-   - Contribution: Chunked parallel training, hardware optimization
-   - Limitation: Still uses standard sigmoid gating
 
 7. **HedgeHog (Zhang et al., 2024)**
    - Paper: [The Hedgehog & the Porcupine: Expressive Linear Attentions with Softmax Mimicry](https://arxiv.org/abs/2402.04347)
-   - Contribution: Exponential features mimicking softmax properties
-   - Limitation: Doesn't address gating saturation
 
 ### State Space Models (SSMs)
 
 8. **S4 / Structured State Spaces (Gu et al., 2022)**
    - Paper: [Efficiently Modeling Long Sequences with Structured State Spaces](https://arxiv.org/abs/2111.00396)
-   - Contribution: HiPPO initialization, efficient convolution
 
 9. **Mamba (Gu & Dao, 2023)**
    - Paper: [Mamba: Linear-Time Sequence Modeling with Selective State Spaces](https://arxiv.org/abs/2312.00752)
-   - Contribution: Input-dependent (selective) SSM, hardware-aware
 
 10. **RWKV (Peng et al., 2023)**
     - Paper: [RWKV: Reinventing RNNs for the Transformer Era](https://arxiv.org/abs/2305.13048)
-    - Contribution: RNN-Transformer hybrid, linear complexity
 
 11. **RetNet (Sun et al., 2023)**
     - Paper: [Retentive Network: A Successor to Transformer for Large Language Models](https://arxiv.org/abs/2307.08621)
-    - Contribution: Retention mechanism with decay
 
 ### Foundational Papers
 
 12. **Attention Is All You Need (Vaswani et al., 2017)**
     - Paper: [Attention Is All You Need](https://arxiv.org/abs/1706.03762)
-    - Contribution: Original Transformer architecture
 
-13. **LSTM (Hochreiter & Schmidhuber, 1997)**
-    - Paper: [Long Short-Term Memory](https://www.bioinf.jku.at/publications/older/2604.pdf)
-    - Contribution: Gating mechanisms for RNNs
-
-14. **Refining LSTM Gating (Gu et al., 2020)**
+13. **Refining LSTM Gating (Gu et al., 2020)**
     - Paper: [Improving the Gating Mechanism of Recurrent Neural Networks](https://arxiv.org/abs/1910.09890)
-    - Contribution: Refined gating to improve gradient flow (used in REGLA)
-
-### Evaluation & Datasets
-
-15. **Pythia (Biderman et al., 2023)**
-    - Paper: [Pythia: A Suite for Analyzing Large Language Models](https://arxiv.org/abs/2304.01373)
-    - Code: [EleutherAI/pythia](https://github.com/EleutherAI/pythia)
-
-16. **lm-evaluation-harness (Gao et al., 2023)**
-    - Code: [EleutherAI/lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness)
 
 ### Implementation Resources
 
@@ -419,8 +532,18 @@ Test Summary: 12 passed, 0 failed
 
 ## License
 
-This project is released under the MIT License.
+This project is released under the [MIT License](LICENSE).
 
 ## Acknowledgements
 
 This implementation is based on the paper "REGLA: Refining Gated Linear Attention" by Lu et al. from Université de Montréal and Huawei Noah's Ark Lab.
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
+
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
+3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
+4. Push to the branch (`git push origin feature/AmazingFeature`)
+5. Open a Pull Request

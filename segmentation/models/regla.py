@@ -45,31 +45,42 @@ class SafeExpFeatureMap(nn.Module):
     Safe Exponential Feature Map for Linear Attention.
     
     Applies normalized exponential to ensure bounded inner products:
-        φ(x) = exp(Wx - max(Wx)) * scale
+        φ(x) = exp(Wx - max(Wx))
     
-    This ensures: 0 < φ(q)ᵀφ(k) ≤ d
+    The max subtraction ensures numerical stability and bounds outputs to (0, 1].
+    This guarantees: 0 < φ(q)ᵀφ(k) ≤ d
+    
+    Note: Variance reduction scaling is applied separately in the attention layer.
     """
     
     def __init__(self, input_dim: int, feature_dim: int):
         super().__init__()
         self.proj = nn.Linear(input_dim, feature_dim, bias=False)
-        self.scale = variance_reduction_scale(feature_dim)
         nn.init.xavier_uniform_(self.proj.weight)
     
     def forward(self, x: torch.Tensor, normalize_over: str = 'last') -> torch.Tensor:
         """
+        Apply safe exponential feature map.
+        
         Args:
-            x: Input tensor
-            normalize_over: 'last' for query, 'all' for key
+            x: Input tensor of shape (..., input_dim)
+            normalize_over: 
+                'last' - max over last dim only (for query)
+                'all' - max over last two dims (for key, more global normalization)
+        
+        Returns:
+            Feature mapped tensor of shape (..., feature_dim)
         """
         proj = self.proj(x)
         
         if normalize_over == 'last':
+            # Per-position max (for queries)
             proj_max = proj.max(dim=-1, keepdim=True).values
         else:
+            # Global max across sequence and features (for keys)
             proj_max = proj.amax(dim=(-1, -2), keepdim=True)
         
-        return torch.exp(proj - proj_max) * self.scale
+        return torch.exp(proj - proj_max)
 
 
 class RefinedGate(nn.Module):
@@ -117,9 +128,12 @@ class REGLAAttention(nn.Module):
         - Variance reduction scaling (stable)
         - Refined gating (better gradients)
     
-    Linear attention formula:
+    Linear attention recurrence (causal/recurrent mode):
         S_t = F_t ⊙ S_{t-1} + v_t ⊗ φ(k_t)ᵀ
         h_t = S_t · φ(q_t)
+    
+    For non-causal (bidirectional) mode used in segmentation:
+        Uses chunked parallel computation with gated aggregation.
     
     Args:
         dim: Input dimension
@@ -127,6 +141,7 @@ class REGLAAttention(nn.Module):
         head_dim: Dimension per head
         feature_dim: Feature map dimension
         dropout: Dropout rate
+        causal: Whether to use causal attention (for autoregressive tasks)
     """
     
     def __init__(
@@ -135,12 +150,16 @@ class REGLAAttention(nn.Module):
         num_heads: int = 8,
         head_dim: int = 64,
         feature_dim: int = 64,
-        dropout: float = 0.0
+        dropout: float = 0.0,
+        causal: bool = False
     ):
         super().__init__()
         self.num_heads = num_heads
         self.head_dim = head_dim
+        self.feature_dim = feature_dim
         self.inner_dim = num_heads * head_dim
+        self.causal = causal
+        self.scale = variance_reduction_scale(feature_dim)
         
         # QKV projections
         self.q_proj = nn.Linear(dim, self.inner_dim, bias=False)
@@ -148,12 +167,13 @@ class REGLAAttention(nn.Module):
         self.v_proj = nn.Linear(dim, self.inner_dim, bias=False)
         self.out_proj = nn.Linear(self.inner_dim, dim, bias=False)
         
-        # Safe exponential feature maps
+        # Safe exponential feature maps (separate for Q and K)
         self.query_map = SafeExpFeatureMap(head_dim, feature_dim)
         self.key_map = SafeExpFeatureMap(head_dim, feature_dim)
         
-        # Refined gating
-        self.gate = RefinedGate(head_dim)
+        # Refined gating - projects from head_dim
+        self.gate_proj = nn.Linear(head_dim, head_dim)
+        self.refine_proj = nn.Linear(head_dim, head_dim)
         
         # Normalization and dropout
         self.norm = nn.LayerNorm(head_dim)
@@ -164,38 +184,51 @@ class REGLAAttention(nn.Module):
     def _init_weights(self):
         for proj in [self.q_proj, self.k_proj, self.v_proj, self.out_proj]:
             nn.init.xavier_uniform_(proj.weight)
+        nn.init.xavier_uniform_(self.gate_proj.weight)
+        nn.init.xavier_uniform_(self.refine_proj.weight)
+        nn.init.zeros_(self.gate_proj.bias)
+        nn.init.zeros_(self.refine_proj.bias)
+    
+    def _compute_refined_gate(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Compute refined gate values.
+        
+        F = (1-r) * g² + r * (1-(1-g)²)
+        
+        Args:
+            x: Input tensor (B, H, N, D)
+        Returns:
+            Gate values (B, H, N, D)
+        """
+        g = torch.sigmoid(self.gate_proj(x))
+        r = torch.sigmoid(self.refine_proj(x))
+        
+        lower = g ** 2
+        upper = 1 - (1 - g) ** 2
+        
+        return (1 - r) * lower + r * upper
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, N, _ = x.shape
         
-        # Project to Q, K, V and reshape to heads
+        # Project to Q, K, V and reshape to heads: (B, H, N, D)
         q = self.q_proj(x).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         v = self.v_proj(x).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         
-        # Apply safe exponential feature maps
-        phi_q = self.query_map(q, normalize_over='last')   # (B, H, N, F)
-        phi_k = self.key_map(k, normalize_over='all')       # (B, H, N, F)
+        # Apply safe exponential feature maps with variance reduction scaling
+        phi_q = self.query_map(q, normalize_over='last') * self.scale  # (B, H, N, F)
+        phi_k = self.key_map(k, normalize_over='all') * self.scale      # (B, H, N, F)
         
-        # Compute gating
-        gates = self.gate(q)  # (B, H, N, D)
-        gate_scale = gates.mean(dim=2, keepdim=True)  # (B, H, 1, D)
+        # Compute refined gating values
+        gates = self._compute_refined_gate(q)  # (B, H, N, D)
         
-        # Linear attention: O(N) complexity
-        # KV = V^T @ φ(K) -> (B, H, D, F)
-        kv = torch.einsum('bhnd,bhnf->bhdf', v, phi_k)
-        
-        # Apply gating
-        kv = gate_scale.unsqueeze(-1) * kv.unsqueeze(2)
-        kv = kv.squeeze(2)
-        
-        # Output = KV @ φ(Q)^T -> (B, H, N, D)
-        out = torch.einsum('bhdf,bhnf->bhnd', kv, phi_q)
-        
-        # Normalize by sum of keys
-        z = phi_k.sum(dim=2)  # (B, H, F)
-        z_out = torch.einsum('bhf,bhnf->bhn', z, phi_q)  # (B, H, N)
-        out = out / (z_out.unsqueeze(-1) + 1e-6)
+        if self.causal:
+            # Recurrent mode: S_t = F_t ⊙ S_{t-1} + v_t ⊗ φ(k_t)ᵀ
+            out = self._causal_linear_attention(phi_q, phi_k, v, gates)
+        else:
+            # Bidirectional mode: Gated linear attention for vision
+            out = self._bidirectional_linear_attention(phi_q, phi_k, v, gates)
         
         # LayerNorm per head
         out = self.norm(out)
@@ -205,6 +238,88 @@ class REGLAAttention(nn.Module):
         out = self.out_proj(out)
         
         return self.dropout(out)
+    
+    def _causal_linear_attention(
+        self,
+        phi_q: torch.Tensor,
+        phi_k: torch.Tensor,
+        v: torch.Tensor,
+        gates: torch.Tensor
+    ) -> torch.Tensor:
+        """
+        Causal linear attention with recurrent state.
+        
+        S_t = F_t ⊙ S_{t-1} + v_t ⊗ φ(k_t)ᵀ
+        h_t = S_t · φ(q_t)
+        """
+        B, H, N, D = v.shape
+        F = self.feature_dim
+        
+        # Initialize state: (B, H, D, F)
+        S = torch.zeros(B, H, D, F, device=v.device, dtype=v.dtype)
+        outputs = []
+        
+        for t in range(N):
+            # Get timestep values
+            v_t = v[:, :, t, :]          # (B, H, D)
+            phi_k_t = phi_k[:, :, t, :]  # (B, H, F)
+            phi_q_t = phi_q[:, :, t, :]  # (B, H, F)
+            F_t = gates[:, :, t, :]      # (B, H, D)
+            
+            # Outer product: v_t ⊗ φ(k_t)ᵀ -> (B, H, D, F)
+            kv_t = torch.einsum('bhd,bhf->bhdf', v_t, phi_k_t)
+            
+            # Recurrent update: S_t = F_t ⊙ S_{t-1} + kv_t
+            S = F_t.unsqueeze(-1) * S + kv_t
+            
+            # Output: h_t = S_t · φ(q_t)
+            h_t = torch.einsum('bhdf,bhf->bhd', S, phi_q_t)
+            
+            # Normalize by sum of keys for stability
+            z_t = phi_k[:, :, :t+1, :].sum(dim=2)  # (B, H, F)
+            z_out = torch.einsum('bhf,bhf->bh', z_t, phi_q_t)  # (B, H)
+            h_t = h_t / (z_out.unsqueeze(-1) + 1e-6)
+            
+            outputs.append(h_t)
+        
+        return torch.stack(outputs, dim=2)  # (B, H, N, D)
+    
+    def _bidirectional_linear_attention(
+        self,
+        phi_q: torch.Tensor,
+        phi_k: torch.Tensor,
+        v: torch.Tensor,
+        gates: torch.Tensor
+    ) -> torch.Tensor:
+        """
+        Bidirectional gated linear attention for vision tasks.
+        
+        Uses parallel computation with gated aggregation:
+        1. Compute KV = Σ (g_i · v_i ⊗ φ(k_i)ᵀ)  - gated key-value accumulation
+        2. Output = KV · φ(q)                    - query-based retrieval
+        
+        This maintains O(N) complexity while being bidirectional.
+        """
+        B, H, N, D = v.shape
+        
+        # Apply gating to values before aggregation
+        # gates: (B, H, N, D), v: (B, H, N, D)
+        gated_v = gates * v  # (B, H, N, D)
+        
+        # Compute gated KV matrix: Σ (gated_v_i ⊗ φ(k_i)ᵀ) -> (B, H, D, F)
+        kv = torch.einsum('bhnd,bhnf->bhdf', gated_v, phi_k)
+        
+        # Output: KV · φ(q) -> (B, H, N, D)
+        out = torch.einsum('bhdf,bhnf->bhnd', kv, phi_q)
+        
+        # Normalize by weighted sum of keys for numerical stability
+        # z = Σ g_i · φ(k_i)
+        gated_phi_k = gates.mean(dim=-1, keepdim=True) * phi_k  # (B, H, N, F)
+        z = gated_phi_k.sum(dim=2)  # (B, H, F)
+        z_out = torch.einsum('bhf,bhnf->bhn', z, phi_q)  # (B, H, N)
+        out = out / (z_out.unsqueeze(-1) + 1e-6)
+        
+        return out
 
 
 class REGLABlock(nn.Module):

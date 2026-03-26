@@ -126,6 +126,10 @@ class ViTSegmentation(nn.Module):
     
     def get_num_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
+    
+    def get_complexity(self) -> str:
+        """Return attention complexity."""
+        return "O(N²) - Quadratic"
 
 
 def create_vit_segmentation(variant: str = 'small', **kwargs):
